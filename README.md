@@ -41,7 +41,7 @@ Visit http://localhost:3000 to see your app!
 ### Frontend Features
 - **Next.js 14**: App router with TypeScript
 - **Real-time WebSockets**: Instant event updates from shreds via `rise_subscribe`
-- **Embedded Wallet**: Browser-based wallet with [shred API](https://www.npmjs.com/package/rise-shred-client) integration & [eth_sendRawTransactionSync](https://ethresear.ch/t/halving-transaction-submission-latency-with-eth-sendrawtransactionsync/22482)
+- **Embedded Wallet**: Browser-based wallet with [shreds API](https://www.npmjs.com/package/shreds) integration & [eth_sendRawTransactionSync](https://ethresear.ch/t/halving-transaction-submission-latency-with-eth-sendrawtransactionsync/22482)
 - **Multi-wallet Support**: MetaMask, WalletConnect, and more
 - **Contract Type Safety**: Auto-generated TypeScript types
 - **Debug Interface**: Interactive contract testing UI with historical event lookup

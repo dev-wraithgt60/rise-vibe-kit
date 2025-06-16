@@ -55,6 +55,26 @@ export function NavigationBar() {
               >
                 Events
               </Link>
+              <Link 
+                href="/pump"
+                className={`text-sm font-medium transition-colors ${
+                  pathname === '/pump' 
+                    ? 'text-purple-600 dark:text-purple-400' 
+                    : 'text-gray-700 dark:text-gray-300 hover:text-purple-600 dark:hover:text-purple-400'
+                }`}
+              >
+                Pump
+              </Link>
+              <Link 
+                href="/frenpet"
+                className={`text-sm font-medium transition-colors ${
+                  pathname === '/frenpet' 
+                    ? 'text-purple-600 dark:text-purple-400' 
+                    : 'text-gray-700 dark:text-gray-300 hover:text-purple-600 dark:hover:text-purple-400'
+                }`}
+              >
+                FrenPet
+              </Link>
             </nav>
           </div>
 
