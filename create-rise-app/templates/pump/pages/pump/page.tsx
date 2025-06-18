@@ -1,12 +1,12 @@
 'use client';
 
-import { useState, useEffect } from 'react';
-import { useAccount } from 'wagmi';
+import { useState, useEffect, useCallback } from 'react';
+import { useAccount, useBalance } from 'wagmi';
 import { formatEther, parseEther } from 'viem';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Badge } from '@/components/ui/badge';
+import Image from 'next/image';
 import { useTokenLaunchpad } from '@/hooks/useTokenLaunchpad';
 import { useContractEvents } from '@/hooks/useContractEvents';
 import { toast } from 'react-toastify';
@@ -27,7 +27,7 @@ interface TokenInfo {
 
 interface LaunchModalProps {
   onClose: () => void;
-  onLaunch: (data: any) => void;
+  onLaunch: (data: { name: string; symbol: string; description: string; imageUrl: string }) => void;
 }
 
 function LaunchTokenModal({ onClose, onLaunch }: LaunchModalProps) {
@@ -99,10 +99,11 @@ function LaunchTokenModal({ onClose, onLaunch }: LaunchModalProps) {
 }
 
 export default function PumpPage() {
-  const { address, isConnected } = useAccount();
+  const { address } = useAccount();
+  const { data: balance } = useBalance({ address });
   const [activeTokens, setActiveTokens] = useState<TokenInfo[]>([]);
-  const [selectedToken, setSelectedToken] = useState<string | null>(null);
-  const [tradeAmount, setTradeAmount] = useState('');
+  const [tradeAmount, setTradeAmount] = useState('0.01');
+  const [tradePercentage, setTradePercentage] = useState(10);
   const [showLaunchModal, setShowLaunchModal] = useState(false);
   
   const {
@@ -111,67 +112,82 @@ export default function PumpPage() {
     sellToken,
     getActiveTokens,
     getTokenInfo,
-    getTokenTrades,
     getCurrentPrice
   } = useTokenLaunchpad();
   
   const { events } = useContractEvents('TokenLaunchpad');
+  
+  // Load active tokens
+  const loadActiveTokens = useCallback(async () => {
+    try {
+      const tokens = await getActiveTokens();
+      const tokenDetails = await Promise.all(
+        tokens.map(async (addr) => {
+          const info = await getTokenInfo(addr);
+          const price = await getCurrentPrice(addr);
+          // Ensure we have tokenAddress field
+          return { 
+            ...info, 
+            tokenAddress: addr, // Explicitly set tokenAddress
+            currentPrice: price 
+          } as TokenInfo;
+        })
+      );
+      setActiveTokens(tokenDetails);
+    } catch (error) {
+      console.error('Failed to load active tokens:', error);
+      toast.error('Failed to load tokens');
+    }
+  }, [getActiveTokens, getTokenInfo, getCurrentPrice]);
   
   // Real-time event updates
   useEffect(() => {
     const latestEvent = events[events.length - 1];
     if (latestEvent) {
       if (latestEvent.eventName === 'TokenLaunched') {
-        toast.success(`New token launched: ${latestEvent.args.name}`);
-        loadActiveTokens();
+        toast.success(`New token launched: ${latestEvent.args?.name}`);
+        void loadActiveTokens();
       } else if (latestEvent.eventName === 'TokenTraded') {
-        const action = latestEvent.args.isBuy ? 'bought' : 'sold';
-        toast.info(`Someone ${action} ${formatEther(latestEvent.args.tokenAmount)} tokens`);
-        loadActiveTokens();
+        const action = latestEvent.args?.isBuy ? 'bought' : 'sold';
+        toast.info(`Someone ${action} ${formatEther((latestEvent.args?.tokenAmount as bigint) || 0n)} tokens`);
+        void loadActiveTokens();
       }
     }
-  }, [events]);
-  
-  const loadActiveTokens = async () => {
-    const tokens = await getActiveTokens();
-    const tokenDetails = await Promise.all(
-      tokens.map(async (addr) => {
-        const info = await getTokenInfo(addr);
-        const price = await getCurrentPrice(addr);
-        return { ...info, currentPrice: price };
-      })
-    );
-    setActiveTokens(tokenDetails);
-  };
+  }, [events, loadActiveTokens]);
   
   useEffect(() => {
-    loadActiveTokens();
-  }, []);
+    void loadActiveTokens();
+  }, [loadActiveTokens]);
   
-  const handleLaunchToken = async (formData: any) => {
+  const handleLaunchToken = async (formData: { name: string; symbol: string; description: string; imageUrl: string }) => {
     try {
-      await launchToken(
+      console.log('🚀 Launching token with data:', formData);
+      const result = await launchToken(
         formData.name,
         formData.symbol,
         formData.description,
         formData.imageUrl
       );
+      console.log('✅ Token launch result:', result);
       toast.success('Token launched successfully!');
       setShowLaunchModal(false);
-      loadActiveTokens();
+      void loadActiveTokens();
     } catch (error) {
-      toast.error('Failed to launch token');
+      console.error('❌ Failed to launch token:', error);
+      toast.error('Failed to launch token: ' + (error instanceof Error ? error.message : 'Unknown error'));
     }
   };
   
   const handleBuy = async (tokenAddress: string) => {
     try {
+      console.log('🛒 Buying token:', tokenAddress, 'with amount:', tradeAmount, 'ETH');
       await buyToken(tokenAddress, parseEther(tradeAmount));
       toast.success('Purchase successful!');
       setTradeAmount('');
-      loadActiveTokens();
+      void loadActiveTokens();
     } catch (error) {
-      toast.error('Purchase failed');
+      console.error('Purchase failed:', error);
+      toast.error('Purchase failed: ' + (error instanceof Error ? error.message : 'Unknown error'));
     }
   };
   
@@ -180,8 +196,8 @@ export default function PumpPage() {
       await sellToken(tokenAddress, parseEther(amount));
       toast.success('Sale successful!');
       setTradeAmount('');
-      loadActiveTokens();
-    } catch (error) {
+      void loadActiveTokens();
+    } catch {
       toast.error('Sale failed');
     }
   };
@@ -201,13 +217,16 @@ export default function PumpPage() {
         <h2 className="text-xl font-semibold mb-4">Live Activity</h2>
         <div className="space-y-2 max-h-40 overflow-y-auto">
           {events.slice(-10).reverse().map((event, idx) => (
-            <div key={idx} className="text-sm">
+            <div key={`event-${event.transactionHash}-${event.logIndex || idx}`} className="text-sm">
               {event.eventName === 'TokenLaunched' && (
-                <span>🚀 <b>{event.args.name}</b> launched!</span>
+                <span>🚀 <b>{event.args?.name as string || 'Unknown'}</b> launched!</span>
               )}
               {event.eventName === 'TokenTraded' && (
                 <span>
-                  💰 {event.args.isBuy ? 'Buy' : 'Sell'}: {formatEther(event.args.tokenAmount)} tokens
+                  💰 {event.args?.isBuy ? 'Buy' : 'Sell'}: {formatEther(event.args?.tokenAmount ? BigInt(event.args.tokenAmount.toString()) : 0n)} {
+                    // Find token name from activeTokens
+                    activeTokens.find(t => t.tokenAddress.toLowerCase() === (event.args?.token as string || '').toLowerCase())?.symbol || 'tokens'
+                  } for {formatEther(event.args?.ethAmount ? BigInt(event.args.ethAmount.toString()) : 0n)} ETH
                 </span>
               )}
             </div>
@@ -225,7 +244,7 @@ export default function PumpPage() {
                 <p className="text-sm text-gray-500">${token.symbol}</p>
               </div>
               {token.imageUrl && (
-                <img src={token.imageUrl} alt={token.name} className="w-12 h-12 rounded" />
+                <Image src={token.imageUrl} alt={token.name} width={48} height={48} className="rounded" />
               )}
             </div>
             
@@ -234,15 +253,15 @@ export default function PumpPage() {
             <div className="space-y-2 mb-4">
               <div className="flex justify-between text-sm">
                 <span>Price:</span>
-                <span>{formatEther(token.currentPrice || 0n)} ETH</span>
+                <span>{formatEther(token.currentPrice ? BigInt(token.currentPrice.toString()) : 0n)} ETH</span>
               </div>
               <div className="flex justify-between text-sm">
                 <span>Market Cap:</span>
-                <span>{formatEther(token.totalRaised)} ETH</span>
+                <span>{formatEther(token.totalRaised ? BigInt(token.totalRaised.toString()) : 0n)} ETH</span>
               </div>
               <div className="flex justify-between text-sm">
                 <span>Progress:</span>
-                <span>{((Number(token.totalRaised) / Number(token.targetRaise)) * 100).toFixed(1)}%</span>
+                <span>{token.totalRaised && token.targetRaise ? ((Number(token.totalRaised) / Number(token.targetRaise)) * 100).toFixed(1) : '0.0'}%</span>
               </div>
             </div>
             
@@ -255,23 +274,98 @@ export default function PumpPage() {
             </div>
             
             {/* Trade Interface */}
-            <div className="space-y-2">
-              <Input
-                type="number"
-                placeholder="Amount in ETH"
-                value={tradeAmount}
-                onChange={(e) => setTradeAmount(e.target.value)}
-              />
+            <div className="space-y-3">
+              {/* Balance Display */}
+              {address && balance && (
+                <div className="text-xs text-gray-500">
+                  Balance: {formatEther(balance.value)} ETH
+                </div>
+              )}
+              
+              {/* Amount Input with Slider */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <Input
+                    type="number"
+                    placeholder="Amount in ETH"
+                    value={tradeAmount}
+                    onChange={(e) => {
+                      const value = e.target.value;
+                      if (value === '' || parseFloat(value) >= 0) {
+                        setTradeAmount(value);
+                        // Update percentage if we have balance
+                        if (balance && parseFloat(value) > 0) {
+                          const percentage = (parseFloat(value) / parseFloat(formatEther(balance.value))) * 100;
+                          setTradePercentage(Math.min(100, Math.round(percentage)));
+                        }
+                      }
+                    }}
+                    min="0"
+                    step="0.001"
+                    className="w-full"
+                  />
+                </div>
+                
+                {/* Percentage Slider (only show if wallet connected) */}
+                {address && balance && (
+                  <div className="space-y-1">
+                    <input
+                      type="range"
+                      min="0"
+                      max="100"
+                      value={tradePercentage}
+                      onChange={(e) => {
+                        const percentage = parseInt(e.target.value);
+                        setTradePercentage(percentage);
+                        // Calculate amount based on percentage
+                        const amount = (parseFloat(formatEther(balance.value)) * percentage) / 100;
+                        setTradeAmount(amount.toFixed(4));
+                      }}
+                      className="w-full h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer dark:bg-gray-700"
+                    />
+                    <div className="flex justify-between text-xs text-gray-500">
+                      <span>0%</span>
+                      <span>{tradePercentage}%</span>
+                      <span>100%</span>
+                    </div>
+                  </div>
+                )}
+                
+                {/* Quick percentage buttons */}
+                {address && balance && (
+                  <div className="flex gap-1">
+                    {[10, 25, 50, 75, 100].map((percent) => (
+                      <Button
+                        key={percent}
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                          setTradePercentage(percent);
+                          const amount = (parseFloat(formatEther(balance.value)) * percent) / 100;
+                          setTradeAmount(amount.toFixed(4));
+                        }}
+                        className="flex-1 text-xs"
+                      >
+                        {percent}%
+                      </Button>
+                    ))}
+                  </div>
+                )}
+              </div>
+              
+              {/* Trade Buttons */}
               <div className="grid grid-cols-2 gap-2">
                 <Button 
                   onClick={() => handleBuy(token.tokenAddress)}
                   className="bg-green-500 hover:bg-green-600"
+                  disabled={!tradeAmount || parseFloat(tradeAmount) <= 0}
                 >
                   Buy
                 </Button>
                 <Button 
                   onClick={() => handleSell(token.tokenAddress, tradeAmount)}
                   className="bg-red-500 hover:bg-red-600"
+                  disabled={!tradeAmount || parseFloat(tradeAmount) <= 0}
                 >
                   Sell
                 </Button>

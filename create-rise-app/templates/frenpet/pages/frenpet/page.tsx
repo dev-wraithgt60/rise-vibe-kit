@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useAccount } from 'wagmi';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -39,36 +39,38 @@ export default function FrenPetPage() {
   const { events } = useContractEvents('FrenPet');
   
   // Load pet data
-  const loadPetData = async () => {
+  const loadPetData = useCallback(async () => {
     if (!address) return;
     
     const hasExistingPet = await hasPet(address);
     if (hasExistingPet) {
       const stats = await getPetStats(address);
-      setMyPet({
-        name: stats[0],
-        level: Number(stats[1]),
-        experience: Number(stats[2]),
-        happiness: Number(stats[3]),
-        hunger: Number(stats[4]),
-        isAlive: stats[5],
-        winStreak: Number(stats[6])
-      });
+      if (stats && Array.isArray(stats) && stats.length >= 7) {
+        setMyPet({
+          name: String(stats[0]),
+          level: Number(stats[1]),
+          experience: Number(stats[2]),
+          happiness: Number(stats[3]),
+          hunger: Number(stats[4]),
+          isAlive: Boolean(stats[5]),
+          winStreak: Number(stats[6])
+        });
+      }
     }
-  };
+  }, [address, hasPet, getPetStats]);
   
   useEffect(() => {
     loadPetData();
-  }, [address, refreshKey]);
+  }, [address, refreshKey, loadPetData]);
   
   // Handle events
   useEffect(() => {
     const latestEvent = events[events.length - 1];
     if (latestEvent) {
-      if (latestEvent.eventName === 'PetCreated' && latestEvent.args.owner === address) {
+      if (latestEvent.eventName === 'PetCreated' && latestEvent.args?.owner === address) {
         toast.success('Pet created successfully!');
         setRefreshKey(prev => prev + 1);
-      } else if (latestEvent.eventName === 'BattleResult') {
+      } else if (latestEvent.eventName === 'BattleResult' && latestEvent.args) {
         const winner = latestEvent.args.winner;
         const loser = latestEvent.args.loser;
         
@@ -78,8 +80,16 @@ export default function FrenPetPage() {
           toast.info('You lost the battle. Better luck next time!');
         }
         setRefreshKey(prev => prev + 1);
-      } else if (latestEvent.eventName === 'PetLevelUp' && latestEvent.args.owner === address) {
-        toast.success(`Level up! Your pet is now level ${latestEvent.args.newLevel}`);
+      } else if (latestEvent.eventName === 'PetLevelUp' && latestEvent.args?.owner === address) {
+        toast.success(`Level up! Your pet is now level ${latestEvent.args?.newLevel}`);
+        setRefreshKey(prev => prev + 1);
+      } else if (latestEvent.eventName === 'PetFed' && latestEvent.args?.owner === address) {
+        console.log('PetFed event received:', latestEvent);
+        toast.success('Pet fed successfully! 🍖');
+        setRefreshKey(prev => prev + 1);
+      } else if (latestEvent.eventName === 'PetPlayed' && latestEvent.args?.owner === address) {
+        console.log('PetPlayed event received:', latestEvent);
+        toast.success('Your pet is happy! 🎮');
         setRefreshKey(prev => prev + 1);
       }
     }
@@ -87,30 +97,38 @@ export default function FrenPetPage() {
   
   const handleCreatePet = async () => {
     try {
-      await createPet(petName);
+      console.log('Creating pet with name:', petName);
+      const result = await createPet(petName);
+      console.log('Create pet result:', result);
       setPetName('');
+      toast.success('Pet creation transaction sent!');
     } catch (error) {
-      toast.error('Failed to create pet');
+      console.error('Failed to create pet:', error);
+      toast.error('Failed to create pet: ' + (error instanceof Error ? error.message : 'Unknown error'));
     }
   };
   
   const handleFeedPet = async () => {
     try {
+      console.log('🍖 Feeding pet...');
       await feedPet();
       toast.success('Your pet has been fed!');
       setRefreshKey(prev => prev + 1);
     } catch (error) {
-      toast.error('Failed to feed pet');
+      console.error('Failed to feed pet:', error);
+      toast.error('Failed to feed pet: ' + (error instanceof Error ? error.message : 'Unknown error'));
     }
   };
   
   const handlePlayWithPet = async () => {
     try {
+      console.log('🎮 Playing with pet...');
       await playWithPet();
       toast.success('Your pet is happy!');
       setRefreshKey(prev => prev + 1);
     } catch (error) {
-      toast.error('Failed to play with pet');
+      console.error('Failed to play with pet:', error);
+      toast.error('Failed to play with pet: ' + (error instanceof Error ? error.message : 'Unknown error'));
     }
   };
   
@@ -119,7 +137,7 @@ export default function FrenPetPage() {
       await initiateBattle(opponentAddress);
       toast.info('Battle initiated! Waiting for result...');
       setOpponentAddress('');
-    } catch (error) {
+    } catch {
       toast.error('Failed to initiate battle');
     }
   };
@@ -264,13 +282,19 @@ export default function FrenPetPage() {
           {events.slice(-5).reverse().map((event, idx) => (
             <div key={idx} className="text-sm">
               {event.eventName === 'PetCreated' && (
-                <span>🥚 New pet created: {event.args.name}</span>
+                <span>🥚 New pet created: {event.args?.name as string || 'Unknown'}</span>
               )}
               {event.eventName === 'BattleResult' && (
-                <span>⚔️ Battle won by {event.args.winner.slice(0, 6)}...</span>
+                <span>⚔️ Battle won by {(event.args?.winner as string || '').slice(0, 6)}...</span>
               )}
               {event.eventName === 'PetLevelUp' && (
-                <span>⬆️ Pet leveled up to {event.args.newLevel}</span>
+                <span>⬆️ Pet leveled up to {event.args?.newLevel as string || 'Unknown'}</span>
+              )}
+              {event.eventName === 'PetFed' && (
+                <span>🍖 {(event.args?.owner as string || '').slice(0, 6)}... fed their pet</span>
+              )}
+              {event.eventName === 'PetPlayed' && (
+                <span>🎮 {(event.args?.owner as string || '').slice(0, 6)}... played with their pet</span>
               )}
             </div>
           ))}
